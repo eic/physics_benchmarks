@@ -502,11 +502,11 @@ void demp_analysis(const std::string& config_name)
        "MCParticles.mass", "ReconstructedChargedParticles.momentum.x",
        "ReconstructedChargedParticles.momentum.y", "ReconstructedChargedParticles.momentum.z",
        "ReconstructedChargedParticles.energy", "ReconstructedChargedParticles.PDG",
-       "ReconstructedChargedParticles.charge", "ReconstructedFarForwardZDCNeutrals.energy",
-       "ReconstructedFarForwardZDCNeutrals.momentum.x",
-       "ReconstructedFarForwardZDCNeutrals.momentum.y",
-       "ReconstructedFarForwardZDCNeutrals.momentum.z",
-       "ReconstructedFarForwardZDCNeutrals.clusters_end",
+       "ReconstructedChargedParticles.charge", "ReconstructedHcalFarForwardZDCNeutrals.energy",
+       "ReconstructedHcalFarForwardZDCNeutrals.momentum.x",
+       "ReconstructedHcalFarForwardZDCNeutrals.momentum.y",
+       "ReconstructedHcalFarForwardZDCNeutrals.momentum.z",
+       "ReconstructedHcalFarForwardZDCNeutrals.clusters_end",
        "HcalFarForwardZDCClusters.position.x", "HcalFarForwardZDCClusters.position.y",
        "HcalFarForwardZDCClusters.position.z", "HcalFarForwardZDCClusters.energy"});
  
