@@ -57,13 +57,6 @@ void demp_analysis(const std::string& config_name)
   // depends on which one eicrecon wrote.
   ROOT::RDataFrame df("events", rec_file);
 
-  // The generator weight is stored in the podio string parameters. Its in-memory
-  // type differs between the two backends (std::vector<std::string> for TTree,
-  // ROOT::RVec<std::string> for RNTuple), so let the interpreter deduce it here
-  // rather than spelling it out in the event loop below.
-  auto df_weighted = df.Define("demp_event_weight",
-                               "std::stod(std::string(GPStringValues[0][0]))");
-
   
   //--------------------------------------------------------------------------------------------------------------------------------------------
  
@@ -266,8 +259,8 @@ void demp_analysis(const std::string& config_name)
  
   bool x,y,z; // x,y, and z are for reconstructed electron, pion, and neutron
  
-  df_weighted.Foreach(
-      [&](double demp_event_weight, const ROOT::RVec<int>& partGenStat,
+  df.Foreach(
+      [&](const ROOT::RVec<double>& event_weight, const ROOT::RVec<int>& partGenStat,
           const ROOT::RVec<double>& partMomX, const ROOT::RVec<double>& partMomY,
           const ROOT::RVec<double>& partMomZ, const ROOT::RVec<int>& partPdg,
           const ROOT::RVec<double>& partMass, const ROOT::RVec<float>& trackMomX,
@@ -282,7 +275,7 @@ void demp_analysis(const std::string& config_name)
  
     x = false, y = false, z = false;
  
-    weight = demp_event_weight; // generator weight for this event
+    weight = event_weight.at(0); // per-event generator weight
 
     
     //--------------------------------------------------------------------------------------------------------------------------------------------
@@ -497,7 +490,7 @@ void demp_analysis(const std::string& config_name)
       } //Q2 cut
     } // if over x,y, and z
   }, // End of event loop
-      {"demp_event_weight", "MCParticles.generatorStatus", "MCParticles.momentum.x",
+      {"EventHeader.weight", "MCParticles.generatorStatus", "MCParticles.momentum.x",
        "MCParticles.momentum.y", "MCParticles.momentum.z", "MCParticles.PDG",
        "MCParticles.mass", "ReconstructedChargedParticles.momentum.x",
        "ReconstructedChargedParticles.momentum.y", "ReconstructedChargedParticles.momentum.z",
