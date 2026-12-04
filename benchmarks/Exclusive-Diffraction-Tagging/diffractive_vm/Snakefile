@@ -51,21 +51,30 @@ rule diffractive_vm_reco_eicrecon:
     input:
         "sim/{DETECTOR_CONFIG}/{file}.edm4hep.rnt.root",
     output:
-        "reco/{DETECTOR_CONFIG}/{file}_eicrecon.edm4eic.root",
+        "reco/{DETECTOR_CONFIG}/{file}_eicrecon.edm4eic.rnt.root",
     params:
         EICRECON_HASH=get_spack_package_hash("eicrecon"),
     cache: True
     shell:
         """
-DETECTOR_CONFIG={wildcards.DETECTOR_CONFIG} eicrecon {input} -Ppodio:output_file={output}
+DETECTOR_CONFIG={wildcards.DETECTOR_CONFIG} eicrecon {input} -Ppodio:output_file={output} -Ppodio:output_backend=rntuple
 """
+
+
+# Campaign files are TTree, locally reconstructed files are RNTuple
+def diffractive_vm_reco_file(wildcards):
+    suffix = "edm4eic.root" if wildcards.SIM.startswith("campaign_") else "edm4eic.rnt.root"
+    return (
+        f"reco/{wildcards.DETECTOR_CONFIG}/{wildcards.SIM}sartre_"
+        f"{wildcards.PARTICLE}{wildcards.SUFFIX}.{suffix}"
+    )
 
 
 rule diffractive_vm_analysis:
     input:
         script="benchmarks/Exclusive-Diffraction-Tagging/diffractive_vm/analysis/diffractive_vm.cxx",
         script_compiled=ROOT_BUILD_DIR_PREFIX + "benchmarks/Exclusive-Diffraction-Tagging/diffractive_vm/analysis/diffractive_vm_cxx.so",
-        data="reco/{DETECTOR_CONFIG}/{SIM}sartre_{PARTICLE}{SUFFIX}.edm4eic.root",
+        data=diffractive_vm_reco_file,
     params:
         EBEAM=18,
         PBEAM=110,

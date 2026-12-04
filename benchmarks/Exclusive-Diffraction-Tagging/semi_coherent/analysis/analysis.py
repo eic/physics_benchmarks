@@ -23,7 +23,7 @@ def gaussian(x, A, mu, sigma):
     return A * np.exp(-(x - mu)**2 / (2 * sigma**2))
 
 
-tree = uproot.open(f'sim_output/semi_coherent/{os.environ["DETECTOR_CONFIG"]}_semi_coherent.eicrecon.tree.edm4eic.root')['events']
+tree = uproot.open(f'sim_output/semi_coherent/{os.environ["DETECTOR_CONFIG"]}_semi_coherent.eicrecon.edm4eic.rnt.root')['events']
 cluster_nhits = tree['EcalFarForwardZDCClusters.nhits'].array()
 cluster_energy = tree['EcalFarForwardZDCClusters.energy'].array()
 cluster_theta = tree['EcalFarForwardZDCClusters.intrinsicTheta'].array()
