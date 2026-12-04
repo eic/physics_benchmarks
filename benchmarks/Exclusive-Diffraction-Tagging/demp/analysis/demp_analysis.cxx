@@ -2,10 +2,9 @@
 #include <iostream>
 #include <string>
 
-#include <TChain.h>
+#include <ROOT/RDataFrame.hxx>
+#include <ROOT/RVec.hxx>
 #include <TFile.h>
-#include <TTreeReader.h>
-#include <TTreeReaderArray.h>
 #include <TH1D.h>
 #include <TH2D.h>
 #include <Math/Vector3D.h>
@@ -51,49 +50,20 @@ void demp_analysis(const std::string& config_name)
 
   //--------------------------------------------------------------------------------------------------------------------------------------------
  
-  // Set up input file chain
-  TChain *mychain = new TChain("events");
-  mychain->Add(rec_file.c_str());
+  // Set up the input data frame
+  //
+  // RDataFrame reads the podio "events" dataset from both the TTree backend
+  // (.edm4eic.root) and the RNTuple backend (.edm4eic.rnt.root), so nothing below
+  // depends on which one eicrecon wrote.
+  ROOT::RDataFrame df("events", rec_file);
 
-    
-  //--------------------------------------------------------------------------------------------------------------------------------------------
-  
-  // Initialize reader
-  TTreeReader tree_reader(mychain);
+  // The generator weight is stored in the podio string parameters. Its in-memory
+  // type differs between the two backends (std::vector<std::string> for TTree,
+  // ROOT::RVec<std::string> for RNTuple), so let the interpreter deduce it here
+  // rather than spelling it out in the event loop below.
+  auto df_weighted = df.Define("demp_event_weight",
+                               "std::stod(std::string(GPStringValues[0][0]))");
 
-  // Get weight information
-  TTreeReaderArray<std::string> weight_keys(tree_reader,"GPStringKeys");
-  TTreeReaderArray<std::vector<std::string>> weight_values(tree_reader,"GPStringValues");
-
-  // Get Particle Information
-  TTreeReaderArray<int>    partGenStat(tree_reader, "MCParticles.generatorStatus");
-  TTreeReaderArray<double> partMomX(tree_reader, "MCParticles.momentum.x");
-  TTreeReaderArray<double> partMomY(tree_reader, "MCParticles.momentum.y");
-  TTreeReaderArray<double> partMomZ(tree_reader, "MCParticles.momentum.z");
-  TTreeReaderArray<int>    partPdg(tree_reader, "MCParticles.PDG");
-  TTreeReaderArray<double> partMass(tree_reader,"MCParticles.mass");
-
-  // Get Reconstructed Track Information
-  TTreeReaderArray<float> trackMomX(tree_reader,"ReconstructedChargedParticles.momentum.x"); 
-  TTreeReaderArray<float> trackMomY(tree_reader,"ReconstructedChargedParticles.momentum.y");
-  TTreeReaderArray<float> trackMomZ(tree_reader,"ReconstructedChargedParticles.momentum.z");
-  TTreeReaderArray<float> trackEng(tree_reader,"ReconstructedChargedParticles.energy");
-  TTreeReaderArray<int>   trackPdg(tree_reader,"ReconstructedChargedParticles.PDG");
-  TTreeReaderArray<float> trackMass(tree_reader,"ReconstructedChargedParticles.mass");
-  TTreeReaderArray<float> trackCharge(tree_reader,"ReconstructedChargedParticles.charge");
-
-  // ZDC Neutrons
-  TTreeReaderArray<float> neutEng(tree_reader, "ReconstructedFarForwardZDCNeutrals.energy");
-  TTreeReaderArray<float> neutMomX(tree_reader, "ReconstructedFarForwardZDCNeutrals.momentum.x");
-  TTreeReaderArray<float> neutMomY(tree_reader, "ReconstructedFarForwardZDCNeutrals.momentum.y");
-  TTreeReaderArray<float> neutMomZ(tree_reader, "ReconstructedFarForwardZDCNeutrals.momentum.z");
-  TTreeReaderArray<unsigned int> neutClus(tree_reader, "ReconstructedFarForwardZDCNeutrals.clusters_end");
-
-  // ZDC SiPM-on-tile HCal
-  TTreeReaderArray<float> neutPosX_hcal(tree_reader, "HcalFarForwardZDCClusters.position.x");
-  TTreeReaderArray<float> neutPosY_hcal(tree_reader, "HcalFarForwardZDCClusters.position.y");
-  TTreeReaderArray<float> neutPosZ_hcal(tree_reader, "HcalFarForwardZDCClusters.position.z");
-  TTreeReaderArray<float> neutEng_hcal(tree_reader, "HcalFarForwardZDCClusters.energy");
   
   //--------------------------------------------------------------------------------------------------------------------------------------------
  
@@ -296,18 +266,28 @@ void demp_analysis(const std::string& config_name)
  
   bool x,y,z; // x,y, and z are for reconstructed electron, pion, and neutron
  
-  while(tree_reader.Next()) { // Loop over events
+  df_weighted.Foreach(
+      [&](double demp_event_weight, const ROOT::RVec<int>& partGenStat,
+          const ROOT::RVec<double>& partMomX, const ROOT::RVec<double>& partMomY,
+          const ROOT::RVec<double>& partMomZ, const ROOT::RVec<int>& partPdg,
+          const ROOT::RVec<double>& partMass, const ROOT::RVec<float>& trackMomX,
+          const ROOT::RVec<float>& trackMomY, const ROOT::RVec<float>& trackMomZ,
+          const ROOT::RVec<float>& trackEng, const ROOT::RVec<int>& trackPdg,
+          const ROOT::RVec<float>& trackCharge, const ROOT::RVec<float>& neutEng,
+          const ROOT::RVec<float>& neutMomX, const ROOT::RVec<float>& neutMomY,
+          const ROOT::RVec<float>& neutMomZ, const ROOT::RVec<unsigned int>& neutClus,
+          const ROOT::RVec<float>& neutPosX_hcal, const ROOT::RVec<float>& neutPosY_hcal,
+          const ROOT::RVec<float>& neutPosZ_hcal,
+          const ROOT::RVec<float>& neutEng_hcal) { // Loop over events
  
     x = false, y = false, z = false;
  
-    std::string weight_name = weight_keys[0]; // accessing weights of particles
-    std::vector<std::string> weight_value = weight_values[0];
-    weight = std::stod( *(weight_value.begin()) );
+    weight = demp_event_weight; // generator weight for this event
 
     
     //--------------------------------------------------------------------------------------------------------------------------------------------
     
-    for(unsigned int i=0; i<partGenStat.GetSize(); i++) { // Loop over thrown particles
+    for(unsigned int i=0; i<partGenStat.size(); i++) { // Loop over thrown particles
       partEng = sqrt(pow(partMomX[i],2) + pow(partMomY[i],2) + pow(partMomZ[i],2) + pow(partMass[i],2)); // Energy of all Monte Carlo particles
 		
       if(partGenStat[i] == 1 && partPdg[i] == 11) { // Select stable thrown particles and look at electron
@@ -339,7 +319,7 @@ void demp_analysis(const std::string& config_name)
     
     //--------------------------------------------------------------------------------------------------------------------------------------------
     
-    for(unsigned int i=0; i<trackPdg.GetSize(); i++) { // Loop over reconstructed particles 
+    for(unsigned int i=0; i<trackPdg.size(); i++) { // Loop over reconstructed particles 
       // if(trackPdg[i] == 11) { // Look at electron
       if(trackCharge[i] == -1 && trackMomZ[i] < 0) { 
 	x = true;
@@ -364,7 +344,7 @@ void demp_analysis(const std::string& config_name)
 
     //--------------------------------------------------------------------------------------------------------------------------------------------
     
-    for(unsigned int i=0; i<neutEng.GetSize(); i++) { // Loop over zdc neutrons
+    for(unsigned int i=0; i<neutEng.size(); i++) { // Loop over zdc neutrons
  
       neut_rec.SetPxPyPzE(neutMomX[i],neutMomY[i],neutMomZ[i], neutEng[i]);
       nRecw_Thetap -> Fill(neut_rec.Theta()*TMath::RadToDeg(), neut_rec.P(), weight);
@@ -392,9 +372,9 @@ void demp_analysis(const std::string& config_name)
  
     //--------------------------------------------------------------------------------------------------------------------------------------------
  
-    for(unsigned int i=0; i<neutEng.GetSize(); i++) { // Loop over zdc neutrons in HCal
+    for(unsigned int i=0; i<neutEng.size(); i++) { // Loop over zdc neutrons in HCal
  
-      hcal_clus_size = neutEng_hcal.GetSize(); //ZDC HCal cluster size -> No. of clusters in ZDC
+      hcal_clus_size = neutEng_hcal.size(); //ZDC HCal cluster size -> No. of clusters in ZDC
  
       if(hcal_clus_size >0 ){ // Selected the events correspond to on clusters
  
@@ -516,7 +496,19 @@ void demp_analysis(const std::string& config_name)
 	
       } //Q2 cut
     } // if over x,y, and z
-  } // End of event loop (while loop)
+  }, // End of event loop
+      {"demp_event_weight", "MCParticles.generatorStatus", "MCParticles.momentum.x",
+       "MCParticles.momentum.y", "MCParticles.momentum.z", "MCParticles.PDG",
+       "MCParticles.mass", "ReconstructedChargedParticles.momentum.x",
+       "ReconstructedChargedParticles.momentum.y", "ReconstructedChargedParticles.momentum.z",
+       "ReconstructedChargedParticles.energy", "ReconstructedChargedParticles.PDG",
+       "ReconstructedChargedParticles.charge", "ReconstructedFarForwardZDCNeutrals.energy",
+       "ReconstructedFarForwardZDCNeutrals.momentum.x",
+       "ReconstructedFarForwardZDCNeutrals.momentum.y",
+       "ReconstructedFarForwardZDCNeutrals.momentum.z",
+       "ReconstructedFarForwardZDCNeutrals.clusters_end",
+       "HcalFarForwardZDCClusters.position.x", "HcalFarForwardZDCClusters.position.y",
+       "HcalFarForwardZDCClusters.position.z", "HcalFarForwardZDCClusters.energy"});
  
   // Efficiency plots
   Q2_t_DetEff -> Divide(Q2_t_DetEff_Cut, Q2_t_DetEff_Uncut, 1, 1, "b");
