@@ -7,7 +7,6 @@
 #include <vector>
 
 #include <TCanvas.h>
-#include <TChain.h>
 #include <TFile.h>
 #include <TFitResult.h>
 #include <TH1D.h>
@@ -16,8 +15,6 @@
 #include <TLegend.h>
 #include <TLorentzVector.h>
 #include <TRandom3.h>
-#include <TTreeReader.h>
-#include <TTreeReaderArray.h>
 
 #include <TLorentzRotation.h>
 #include <TVector2.h>

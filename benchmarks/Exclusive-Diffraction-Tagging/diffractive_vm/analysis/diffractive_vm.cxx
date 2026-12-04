@@ -7,8 +7,9 @@
 #include <utility>
 #include <vector>
 
+#include <ROOT/RDataFrame.hxx>
+#include <ROOT/RVec.hxx>
 #include <TCanvas.h>
-#include <TChain.h>
 #include <TFile.h>
 #include <TFitResult.h>
 #include <TH1D.h>
@@ -17,8 +18,6 @@
 #include <TLegend.h>
 #include <TLorentzVector.h>
 #include <TRandom3.h>
-#include <TTreeReader.h>
-#include <TTreeReaderArray.h>
 
 #include <TLorentzRotation.h>
 #include <TVector2.h>
@@ -79,37 +78,10 @@ int diffractive_vm(const std::string& config_name)
   fmt::print(" - ebeam: {}\n", ebeam);
   fmt::print(" - pbeam: {}\n", pbeam);
 
-  auto tree = new TChain("events");
-  tree->Add(rec_file.c_str());
-  tree->LoadTree(0);
-  TTreeReader tree_reader(tree); // !the tree reader
-
-  TTreeReaderArray<int> mc_genStatus_array = {tree_reader, "MCParticles.generatorStatus"};
-  // MC particle pz array for each MC particle
-  TTreeReaderArray<double> mc_px_array   = {tree_reader, "MCParticles.momentum.x"};
-  TTreeReaderArray<double> mc_py_array   = {tree_reader, "MCParticles.momentum.y"};
-  TTreeReaderArray<double> mc_pz_array   = {tree_reader, "MCParticles.momentum.z"};
-  TTreeReaderArray<double> mc_mass_array = {tree_reader, "MCParticles.mass"};
-  TTreeReaderArray<int>    mc_pdg_array  = {tree_reader, "MCParticles.PDG"};
-
-  // Reconstructed EcalEndcapNClusters
-  TTreeReaderArray<float> em_energy_array     = {tree_reader, "EcalEndcapNClusters.energy"};
-  TTreeReaderArray<float> em_x_array          = {tree_reader, "EcalEndcapNClusters.position.x"};
-  TTreeReaderArray<float> em_y_array          = {tree_reader, "EcalEndcapNClusters.position.y"};
-  TTreeReaderArray<float> emhits_x_array      = {tree_reader, "EcalEndcapNRecHits.position.x"};
-  TTreeReaderArray<float> emhits_y_array      = {tree_reader, "EcalEndcapNRecHits.position.y"};
-  TTreeReaderArray<float> emhits_energy_array = {tree_reader, "EcalEndcapNRecHits.energy"};
-
-  // Reconstructed particles pz array for each reconstructed particle
-  TTreeReaderArray<float> reco_px_array = {tree_reader, "ReconstructedChargedParticles.momentum.x"};
-  TTreeReaderArray<float> reco_py_array = {tree_reader, "ReconstructedChargedParticles.momentum.y"};
-  TTreeReaderArray<float> reco_pz_array = {tree_reader, "ReconstructedChargedParticles.momentum.z"};
-  TTreeReaderArray<float> reco_charge_array = {tree_reader, "ReconstructedChargedParticles.charge"};
-
-  TTreeReaderArray<unsigned int> rec_id = {tree_reader,
-                                           "ReconstructedChargedParticleLinks.from"};
-  TTreeReaderArray<unsigned int> sim_id = {tree_reader,
-                                           "ReconstructedChargedParticleLinks.to"};
+  // RDataFrame reads the podio "events" dataset from both the TTree backend
+  // (.edm4eic.root) and the RNTuple backend (.edm4eic.rnt.root), so nothing below
+  // depends on which one eicrecon wrote.
+  ROOT::RDataFrame df("events", rec_file);
 
   std::string output_name_dir = fmt::format("{}.root", output_prefix);
   cout << "Output file = " << output_name_dir << endl;
@@ -168,8 +140,15 @@ int diffractive_vm(const std::string& config_name)
   TH1D* h_ClusOverHit_REC =
       new TH1D("h_ClusOverHit_REC", ";cluster energy / new cluster energy", 200, 0, 2);
 
-  tree_reader.SetEntriesRange(0, tree->GetEntries());
-  while (tree_reader.Next()) {
+  df.Foreach(
+      [&](const ROOT::RVec<int>& mc_genStatus_array, const ROOT::RVec<double>& mc_px_array,
+          const ROOT::RVec<double>& mc_py_array, const ROOT::RVec<double>& mc_pz_array,
+          const ROOT::RVec<double>& mc_mass_array, const ROOT::RVec<int>& mc_pdg_array,
+          const ROOT::RVec<float>& em_energy_array, const ROOT::RVec<float>& em_x_array,
+          const ROOT::RVec<float>& em_y_array, const ROOT::RVec<float>& reco_px_array,
+          const ROOT::RVec<float>& reco_py_array, const ROOT::RVec<float>& reco_pz_array,
+          const ROOT::RVec<float>& reco_charge_array, const ROOT::RVec<int>& rec_id,
+          const ROOT::RVec<int>& sim_id) {
 
     /*
     Beam particles
@@ -185,7 +164,7 @@ int diffractive_vm(const std::string& config_name)
     TLorentzVector scatMC(0, 0, 0, 0);
     std::optional<std::size_t> mc_elect_index = std::nullopt;
     double         maxPt          = -99.;
-    for (std::size_t imc = 0; imc < mc_px_array.GetSize(); imc++) {
+    for (std::size_t imc = 0; imc < mc_px_array.size(); imc++) {
       TVector3 mctrk(mc_px_array[imc], mc_py_array[imc], mc_pz_array[imc]);
       if (mc_genStatus_array[imc] == 4) { // 4 is Sartre.
         if (mc_pdg_array[imc] == 11)
@@ -209,7 +188,7 @@ int diffractive_vm(const std::string& config_name)
     // protection.
     if (ebeam.E() == pbeam.E() && ebeam.E() == 0) {
       std::cout << "problem with MC incoming beams" << std::endl;
-      continue;
+      return;
     }
     TLorentzVector qbeam = ebeam - scatMC;
     double         Q2    = -(qbeam).Mag2();
@@ -218,9 +197,9 @@ int diffractive_vm(const std::string& config_name)
 
     // MC level phase space cut
     if (Q2 < 1. || Q2 > 10.)
-      continue;
+      return;
     if (y < 0.01 || y > 0.85)
-      continue;
+      return;
 
     h_Q2_e->Fill(Q2);
     h_y_e->Fill(y);
@@ -238,7 +217,7 @@ int diffractive_vm(const std::string& config_name)
     double maxEnergy = -99.;
     double xpos      = -999.;
     double ypos      = -999.;
-    for (std::size_t iclus = 0; iclus < em_energy_array.GetSize(); iclus++) {
+    for (std::size_t iclus = 0; iclus < em_energy_array.size(); iclus++) {
       if (em_energy_array[iclus] > maxEnergy) {
         maxEnergy = em_energy_array[iclus];
         xpos      = em_x_array[iclus];
@@ -261,7 +240,7 @@ int diffractive_vm(const std::string& config_name)
 
     // association of rec level scat' e
     std::optional<std::size_t> rec_elect_index = std::nullopt;
-    for (std::size_t i = 0; i < sim_id.GetSize(); i++) {
+    for (std::size_t i = 0; i < sim_id.size(); i++) {
       if (sim_id[i] == mc_elect_index) {
         // find the rec_id
         rec_elect_index = rec_id[i];
@@ -279,7 +258,7 @@ int diffractive_vm(const std::string& config_name)
 
     double maxP = -1.;
     // track loop
-    for (std::size_t itrk = 0; itrk < reco_pz_array.GetSize(); itrk++) {
+    for (std::size_t itrk = 0; itrk < reco_pz_array.size(); itrk++) {
       TVector3 trk(reco_px_array[itrk], reco_py_array[itrk], reco_pz_array[itrk]);
       if (rec_elect_index != -1 && itrk == rec_elect_index) {
         scatMCmatchREC.SetVectM(trk, MASS_ELECTRON); // Reserved to calculate t.
@@ -298,7 +277,7 @@ int diffractive_vm(const std::string& config_name)
       }
     }
     // loop over track again;
-    for (std::size_t itrk = 0; itrk < reco_pz_array.GetSize(); itrk++) {
+    for (std::size_t itrk = 0; itrk < reco_pz_array.size(); itrk++) {
       TVector3 trk(reco_px_array[itrk], reco_py_array[itrk], reco_pz_array[itrk]);
       particle.SetVectM(trk, MASS_PION); // assume pions;
       if (itrk != rec_elect_index) {
@@ -351,19 +330,19 @@ int diffractive_vm(const std::string& config_name)
 
     // Event selection:
     if (EpzREC < 27 || EpzREC > 40)
-      continue;
+      return;
     if (EoverP < 0.8 || EoverP > 1.18)
-      continue;
+      return;
 
     // MC level phase space cut
     if (Q2REC < 1. || Q2REC > 10.)
-      continue;
+      return;
     if (yREC < 0.01 || yREC > 0.85)
-      continue;
+      return;
 
     // VM rec
     if (vmREC.E() == 0)
-      continue;
+      return;
     double phi_mass = vmREC.M();
     h_VM_mass_REC->Fill(phi_mass);
     h_VM_pt_REC->Fill(vmREC.Pt());
@@ -396,7 +375,14 @@ int diffractive_vm(const std::string& config_name)
       res = (vmMC.Pt() - vmREC.Pt()) / vmMC.Pt();
       h_VM_res->Fill(vmMC.Pt(), res);
     }
-  }
+  },
+      {"MCParticles.generatorStatus", "MCParticles.momentum.x", "MCParticles.momentum.y",
+       "MCParticles.momentum.z", "MCParticles.mass", "MCParticles.PDG",
+       "EcalEndcapNClusters.energy", "EcalEndcapNClusters.position.x",
+       "EcalEndcapNClusters.position.y", "ReconstructedChargedParticles.momentum.x",
+       "ReconstructedChargedParticles.momentum.y", "ReconstructedChargedParticles.momentum.z",
+       "ReconstructedChargedParticles.charge", "_ReconstructedChargedParticleLinks_from.index",
+       "_ReconstructedChargedParticleLinks_to.index"});
 
   output->Write();
   output->Close();

@@ -24,13 +24,13 @@ def gaussian(x, A, mu, sigma):
 
 
 tree = uproot.open(f'sim_output/semi_coherent/{os.environ["DETECTOR_CONFIG"]}_semi_coherent.eicrecon.tree.edm4eic.root')['events']
-cluster_nhits = tree['EcalFarForwardZDCClusters/EcalFarForwardZDCClusters.nhits'].array()
-cluster_energy = tree['EcalFarForwardZDCClusters/EcalFarForwardZDCClusters.energy'].array()
-cluster_theta = tree['EcalFarForwardZDCClusters/EcalFarForwardZDCClusters.intrinsicTheta'].array()
-cluster_phi = tree['EcalFarForwardZDCClusters/EcalFarForwardZDCClusters.intrinsicPhi'].array()
-cluster_x = tree['EcalFarForwardZDCClusters/EcalFarForwardZDCClusters.position.x'].array()  
-cluster_y = tree['EcalFarForwardZDCClusters/EcalFarForwardZDCClusters.position.y'].array()
-cluster_z = tree['EcalFarForwardZDCClusters/EcalFarForwardZDCClusters.position.z'].array()
+cluster_nhits = tree['EcalFarForwardZDCClusters.nhits'].array()
+cluster_energy = tree['EcalFarForwardZDCClusters.energy'].array()
+cluster_theta = tree['EcalFarForwardZDCClusters.intrinsicTheta'].array()
+cluster_phi = tree['EcalFarForwardZDCClusters.intrinsicPhi'].array()
+cluster_x = tree['EcalFarForwardZDCClusters.position.x'].array()  
+cluster_y = tree['EcalFarForwardZDCClusters.position.y'].array()
+cluster_z = tree['EcalFarForwardZDCClusters.position.z'].array()
 
 cluster_nhits = pd.DataFrame({'cluster_nhits': np.array(cluster_nhits.tolist(), dtype=object)})
 cluster_energy = pd.DataFrame({'cluster_energy': np.array(cluster_energy.tolist(), dtype=object)})
@@ -40,21 +40,21 @@ cluster_x = pd.DataFrame({'cluster_x': np.array(cluster_x.tolist(), dtype=object
 cluster_y = pd.DataFrame({'cluster_y': np.array(cluster_y.tolist(), dtype=object)})
 cluster_z = pd.DataFrame({'cluster_z': np.array(cluster_z.tolist(), dtype=object)})
 
-reco_energy = tree['EcalFarForwardZDCRecHits/EcalFarForwardZDCRecHits.energy'].array()
-reco_x = tree['EcalFarForwardZDCRecHits/EcalFarForwardZDCRecHits.position.x'].array()  
-reco_y = tree['EcalFarForwardZDCRecHits/EcalFarForwardZDCRecHits.position.y'].array()
-reco_z = tree['EcalFarForwardZDCRecHits/EcalFarForwardZDCRecHits.position.z'].array()
+reco_energy = tree['EcalFarForwardZDCRecHits.energy'].array()
+reco_x = tree['EcalFarForwardZDCRecHits.position.x'].array()  
+reco_y = tree['EcalFarForwardZDCRecHits.position.y'].array()
+reco_z = tree['EcalFarForwardZDCRecHits.position.z'].array()
 
 reco_energy = pd.DataFrame({'reco_energy': np.array(reco_energy.tolist(), dtype=object)})
 reco_x = pd.DataFrame({'reco_x': np.array(reco_x.tolist(), dtype=object)})
 reco_y = pd.DataFrame({'reco_y': np.array(reco_y.tolist(), dtype=object)})
 reco_z = pd.DataFrame({'reco_z': np.array(reco_z.tolist(), dtype=object)})
 
-mc_id = tree['MCParticles/MCParticles.PDG'].array()
-mc_status = tree['MCParticles/MCParticles.generatorStatus'].array()
-mc_x = tree['MCParticles/MCParticles.momentum.x'].array()  
-mc_y = tree['MCParticles/MCParticles.momentum.y'].array()
-mc_z = tree['MCParticles/MCParticles.momentum.z'].array()
+mc_id = tree['MCParticles.PDG'].array()
+mc_status = tree['MCParticles.generatorStatus'].array()
+mc_x = tree['MCParticles.momentum.x'].array()  
+mc_y = tree['MCParticles.momentum.y'].array()
+mc_z = tree['MCParticles.momentum.z'].array()
 
 mc_id = pd.DataFrame({'mc_id': np.array(mc_id.tolist(), dtype=object)})
 mc_status = pd.DataFrame({'mc_status': np.array(mc_status.tolist(), dtype=object)})

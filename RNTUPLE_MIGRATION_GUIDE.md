@@ -51,6 +51,70 @@ pythia8NCDIS_10x100_minQ2=1.edm4eic.rnt.root
 
 ## Analysis Code Migration
 
+### Recommended: format-agnostic `ROOT::RDataFrame`
+
+Benchmarks cannot stop reading TTree files. The simulation campaign outputs that the
+`*_campaign_reco_get` rules fetch over XRootD are TTree (`*.eicrecon.tree.edm4eic.root`),
+and only locally produced reconstruction moves to RNTuple. Prefer an analysis that reads
+either backend over one that is tied to RNTuple.
+
+`ROOT::RDataFrame` opens the podio `events` dataset from both backends, and the column
+names are the same in both, so one code path covers `.edm4eic.root` and
+`.edm4eic.rnt.root`:
+
+```cpp
+#include <ROOT/RDataFrame.hxx>
+#include <ROOT/RVec.hxx>
+
+ROOT::RDataFrame df("events", rec_file);
+
+df.Foreach(
+    [&](const ROOT::RVec<int>& mc_pdg, const ROOT::RVec<double>& mc_px) {
+      for (std::size_t i = 0; i < mc_pdg.size(); ++i) {
+        // ... same body as the TTreeReader loop
+      }
+    },
+    {"MCParticles.PDG", "MCParticles.momentum.x"});
+```
+
+Converting an existing `TTreeReader` loop is mechanical:
+
+| `TTreeReader` | `RDataFrame::Foreach` |
+|---------------|-----------------------|
+| `TTreeReaderArray<T> a = {r, "C.m"};` | lambda parameter `const ROOT::RVec<T>& a`, with `"C.m"` in the column list |
+| `while (r.Next()) { ... }` | `df.Foreach([&](...) { ... }, {...});` |
+| `a.GetSize()` | `a.size()` |
+| `continue;` to skip an event | `return;` |
+| `TChain::Add()` over several files | pass a vector of file names to the `RDataFrame` constructor |
+
+The lambda parameters must be listed in the same order as the column names, and their
+types must match the column types exactly (`RVec<float>` and `RVec<double>` are not
+interchangeable).
+
+Two things to watch for.
+
+**Relations are not data members.** A link or a relation is stored as its own collection,
+so `ReconstructedChargedParticleLinks.from` is not a column; the index lives in
+`_ReconstructedChargedParticleLinks_from.index` (type `int`). `TTreeReader` reports the
+missing branch and then yields no events at all, which is easy to miss, while
+`RDataFrame` throws. Check the available columns with `df.GetColumnNames()` when in
+doubt.
+
+**Generic parameters have backend-dependent types.** `GPStringValues` is
+`RVec<vector<string>>` in a TTree file but `RVec<RVec<string>>` in an RNTuple file, so no
+single typed lambda parameter covers both. Let the interpreter deduce the type instead:
+
+```cpp
+auto df_weighted = df.Define("event_weight",
+                             "std::stod(std::string(GPStringValues[0][0]))");
+```
+
+### Alternative: RNTuple-only `RNTupleReader`
+
+The rest of this section describes the native RNTuple reading API. It only works on
+RNTuple files, so use it only for an analysis that will never be pointed at a campaign
+TTree file.
+
 ### Overview of Changes
 
 The main differences between TTree and RNTuple APIs:
