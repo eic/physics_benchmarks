@@ -281,6 +281,7 @@ void demp_analysis(const std::string& config_name)
 
   double neutMass = 0.93965420;
   double weight, partEng; // weight and energy of the particles
+  double total_weight = 0.; // summed over the events, checked once the loop is done
   double Q2_truth, W_truth, y_truth, t_truth, t_alttruth; // Truth kinematic variables
   double Q2_rec, W_rec, y_rec, t_rec, t_altrec, t_recpT, t_reccorr; // Reconstructed kinematic variables
   double neutPosX, neutPosY; // neutron position
@@ -327,9 +328,10 @@ void demp_analysis(const std::string& config_name)
  
     x = false, y = false, z = false;
  
-    // Take the weight from the first source that carries one. Without a weight every
-    // histogram below is filled with zeros and the benchmark quietly writes blank plots,
-    // so stop instead of producing them.
+    // Take the weight from the first source that carries one. A source that is present
+    // but zero is taken at face value: falling through to the next one would silently mix
+    // two different weight definitions, and a generator may legitimately give a single
+    // event zero weight. An entire file of zeros is caught after the loop instead.
     if (!std::isnan(string_weight)) {
       weight = string_weight;
     } else if (!std::isnan(double_weight)) {
@@ -343,6 +345,7 @@ void demp_analysis(const std::string& config_name)
           "DEMPgen puts the weight in the \"weight\" string parameter; check that the "
           "generator input carries it and that npsim propagated it.");
     }
+    total_weight += weight;
 
     
     //--------------------------------------------------------------------------------------------------------------------------------------------
@@ -570,6 +573,15 @@ void demp_analysis(const std::string& config_name)
        "ReconstructedHcalFarForwardZDCNeutrals.clusters_end",
        "HcalFarForwardZDCClusters.position.x", "HcalFarForwardZDCClusters.position.y",
        "HcalFarForwardZDCClusters.position.z", "HcalFarForwardZDCClusters.energy"});
+
+  // One zero weight is legitimate; a file whose weights are all zero empties every
+  // weighted histogram above, and writing those out as blank plots is how three separate
+  // faults in this benchmark stayed invisible behind a green pipeline.
+  if (!(total_weight > 0.)) {
+    throw std::runtime_error(
+        "demp_analysis: the per-event weights in this file sum to " +
+        std::to_string(total_weight) + "; every weighted histogram would be empty");
+  }
  
   // Efficiency plots
   Q2_t_DetEff -> Divide(Q2_t_DetEff_Cut, Q2_t_DetEff_Uncut, 1, 1, "b");
