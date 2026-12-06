@@ -20,15 +20,38 @@
 
 #include "nlohmann/json.hpp"
 
-// Per-event generator weight, as DD4hep/edm4hep carries it: the "EventWeights" entry of
-// the podio double parameters. The container type of those parameters differs between the
-// two podio backends (std::vector<double> per key for TTree, ROOT::RVec<double> for
-// RNTuple), so take them as template parameters and let the interpreter instantiate this
-// for whichever file it is handed. Returns NaN when the parameter is not there.
+// Per-event generator weight.
+//
+// DEMPgen stores it as a HepMC3 event attribute named "weight", and DD4hep copies event
+// attributes into the podio *string* parameters, so it arrives as the string parameter
+// "weight" holding a number in text form, e.g. "4.245555288026140e-07". These files set
+// no GenEvent weights at all, which is why EventHeader.weight is 0 in them and why there
+// is no EventWeights double parameter; generators that do set GenEvent weights fill those
+// instead, so both are kept as fallbacks where the weight is used.
+//
+// The container type of the podio parameters differs between the two podio backends
+// (std::vector per key for TTree, ROOT::RVec for RNTuple), so these take the parameter
+// collections as template parameters and let the interpreter instantiate them for
+// whichever file it is handed. Both return NaN when their parameter is not there.
 template <typename Keys, typename Values>
-double demp_generator_weight(const Keys& keys, const Values& values)
+double demp_string_parameter_weight(const Keys& keys, const Values& values)
 {
-  for (std::size_t i = 0; i < keys.size(); ++i) {
+  for (std::size_t i = 0; i < keys.size() && i < values.size(); ++i) {
+    if (keys[i] == "weight" && !values[i].empty()) {
+      try {
+        return std::stod(std::string(values[i][0]));
+      } catch (const std::exception&) {
+        return std::numeric_limits<double>::quiet_NaN();
+      }
+    }
+  }
+  return std::numeric_limits<double>::quiet_NaN();
+}
+
+template <typename Keys, typename Values>
+double demp_double_parameter_weight(const Keys& keys, const Values& values)
+{
+  for (std::size_t i = 0; i < keys.size() && i < values.size(); ++i) {
     if (keys[i] == "EventWeights" && !values[i].empty()) {
       return values[i][0];
     }
@@ -76,10 +99,13 @@ void demp_analysis(const std::string& config_name)
   // depends on which one eicrecon wrote.
   ROOT::RDataFrame df("events", rec_file);
 
-  // Resolved by the interpreter so that it compiles against whichever parameter type the
-  // input file actually has; see demp_generator_weight() above.
+  // Resolved by the interpreter so that they compile against whichever parameter types the
+  // input file actually has; see the two helpers above.
   auto df_weighted =
-      df.Define("demp_event_weight", "demp_generator_weight(GPDoubleKeys, GPDoubleValues)");
+      df.Define("demp_string_weight",
+                "demp_string_parameter_weight(GPStringKeys, GPStringValues)")
+        .Define("demp_double_weight",
+                "demp_double_parameter_weight(GPDoubleKeys, GPDoubleValues)");
 
   
   //--------------------------------------------------------------------------------------------------------------------------------------------
@@ -284,7 +310,8 @@ void demp_analysis(const std::string& config_name)
   bool x,y,z; // x,y, and z are for reconstructed electron, pion, and neutron
  
   df_weighted.Foreach(
-      [&](double generator_weight, const ROOT::RVec<double>& header_weight,
+      [&](double string_weight, double double_weight,
+          const ROOT::RVec<double>& header_weight,
           const ROOT::RVec<int>& partGenStat,
           const ROOT::RVec<double>& partMomX, const ROOT::RVec<double>& partMomY,
           const ROOT::RVec<double>& partMomZ, const ROOT::RVec<int>& partPdg,
@@ -300,14 +327,21 @@ void demp_analysis(const std::string& config_name)
  
     x = false, y = false, z = false;
  
-    // Prefer the generator weight; fall back to EventHeader.weight for files that carry
-    // it there instead. A zero weight silently empties every histogram below, so refuse
-    // it rather than writing blank plots.
-    weight = std::isnan(generator_weight) ? header_weight.at(0) : generator_weight;
-    if (!(weight > 0.)) {
+    // Take the weight from the first source that carries one. Without a weight every
+    // histogram below is filled with zeros and the benchmark quietly writes blank plots,
+    // so stop instead of producing them.
+    if (!std::isnan(string_weight)) {
+      weight = string_weight;
+    } else if (!std::isnan(double_weight)) {
+      weight = double_weight;
+    } else if (!header_weight.empty() && header_weight.at(0) != 0.) {
+      weight = header_weight.at(0);
+    } else {
       throw std::runtime_error(
-          "demp_analysis: no usable per-event weight (no EventWeights parameter, and "
-          "EventHeader.weight is " + std::to_string(header_weight.at(0)) + ")");
+          "demp_analysis: this file carries no per-event weight (no \"weight\" string "
+          "parameter, no \"EventWeights\" double parameter, EventHeader.weight is 0). "
+          "DEMPgen puts the weight in the \"weight\" string parameter; check that the "
+          "generator input carries it and that npsim propagated it.");
     }
 
     
@@ -523,7 +557,8 @@ void demp_analysis(const std::string& config_name)
       } //Q2 cut
     } // if over x,y, and z
   }, // End of event loop
-      {"demp_event_weight", "EventHeader.weight", "MCParticles.generatorStatus", "MCParticles.momentum.x",
+      {"demp_string_weight", "demp_double_weight", "EventHeader.weight",
+       "MCParticles.generatorStatus", "MCParticles.momentum.x",
        "MCParticles.momentum.y", "MCParticles.momentum.z", "MCParticles.PDG",
        "MCParticles.mass", "ReconstructedChargedParticles.momentum.x",
        "ReconstructedChargedParticles.momentum.y", "ReconstructedChargedParticles.momentum.z",
