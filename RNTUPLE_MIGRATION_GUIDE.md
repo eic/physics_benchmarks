@@ -550,9 +550,13 @@ df.Foreach(
 
 #### Limitations of `podio::DataSource` (measured with podio 1.9.0, ROOT 6.40.02)
 
-- ⚠️ **No multi-threading.** Under `ROOT::EnableImplicitMT()` the event loop never
-  returns: a file that takes 2 s single-threaded was still running after 240 s, on both
-  backends and at both 2 and 4 threads. `podio::DataSource::SetNSlots()` never calls
+We now use podio 1.10. These measurements have not been repeated there, but 1.10 contains
+neither of the upstream fixes referenced below.
+
+- ⚠️ **No multi-threading.** Under `ROOT::EnableImplicitMT()` the event loop hangs:
+  with 4 threads it did not return on either backend (the RNTuple run was killed after
+  240 s, for a file that takes 2 s single-threaded), and with 2 threads, tried on TTree
+  only, it had not returned after 100 s. `podio::DataSource::SetNSlots()` never calls
   `RDataSource::SetNSlots()`, so from ROOT 6.36 on the base class slot count stays 0 and
   threads block (or crash) in `RSlotStack::GetSlot()`. Fix in flight:
   [AIDASoft/podio#1093](https://github.com/AIDASoft/podio/pull/1093).
@@ -569,16 +573,17 @@ df.Foreach(
   `makeReader`, against 0.09–0.13 s for plain `RDataFrame` on flat columns. On TTree
   all three are comparable (0.25–0.5 s).
 
-The first two are bugs in the podio we ship, not properties of the API, but neither fix
-has reached a release: podio v01-10 (the latest tag) predates the merge of
-AIDASoft/podio#1102, and AIDASoft/podio#1093 is still open. Re-check this section once
-eic-shell picks up a newer podio. The RNTuple slowdown is separate and has no fix in
-flight.
+The first two are podio bugs, not properties of the API, but neither fix has reached a
+release: podio v01-10 (the latest tag) predates the merge of AIDASoft/podio#1102, and
+AIDASoft/podio#1093 is still open. Re-check this section once eic-shell picks up a podio
+that has them, from a newer release or as a patch. The RNTuple slowdown is separate and has
+no fix in flight.
 
 JIT compilation of string expressions (`Define`, `Filter`, `Histo1D`) *does* work with
-`podio::DataSource` on both backends. Earlier revisions of this guide and of
-`benchmarks/Jets-HF/jets/analysis/jets.cxx` claimed otherwise; the failures actually came
-from the second-event-loop bug above, which fires on TTree too.
+`podio::DataSource` on RNTuple; it was not tested separately on TTree. Earlier revisions of
+this guide and of `benchmarks/Jets-HF/jets/analysis/jets.cxx` claimed it did not work on
+RNTuple. A likely explanation is the second-event-loop bug above, which makes a later JIT'ed
+action segfault, but the original failures were not reproduced.
 
 If you need the podio object API, prefer a plain `podio::makeReader()` frame loop over
 `CreateDataFrame`: it is the fastest of the podio paths and has none of the DataSource

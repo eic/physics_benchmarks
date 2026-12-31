@@ -62,13 +62,14 @@ int jets(const std::string& config_name)
   //
   // podio::CreateDataFrame() is equally backend-agnostic, and it resolves
   // relations and subset collections, which flat columns cannot. It is not used
-  // here because, with the podio we ship (1.9.0), it hangs under
+  // here because, as measured with podio 1.9.0, it hangs under
   // ROOT::EnableImplicitMT() and a second event loop over the same RDataFrame
   // silently yields zero events. Both have upstream fixes -- AIDASoft/podio#1102
-  // is merged and AIDASoft/podio#1093 is still open -- but neither has reached a
-  // tagged release as of podio v01-10, so revisit this once the container moves.
-  // Independently of that, it is ~10x slower than flat columns on RNTuple. Its
-  // JIT compilation of string expressions works fine on both backends.
+  // is merged and AIDASoft/podio#1093 is still open -- but podio 1.10, which we
+  // now use, contains neither, so revisit this once a release (or a patch in our
+  // build) has them. Independently of that, it was ~10x slower than flat columns
+  // on RNTuple. JIT compilation of string expressions is not the obstacle: it
+  // worked through podio::DataSource on an RNTuple file.
   fmt::print(" - Creating RDataFrame from file...\n");
   auto df = ROOT::RDataFrame("events", rec_file);
 
