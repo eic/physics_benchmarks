@@ -506,94 +506,88 @@ for (const auto& field : ntuple->GetDescriptor().GetFieldRange()) {
 }
 ```
 
-### podio DataFrame API (Recommended)
+### Alternative: the podio reader APIs
 
-**The recommended approach** for EDM4hep/EDM4eic analysis is using podio's DataFrame API, which provides format-agnostic access and handles podio collections natively:
+`podio::CreateDataFrame()` (from `<podio/DataSource.h>`) and `podio::makeReader()` (from
+`<podio/Reader.h>`) both read either backend, so they are format-agnostic in the same way
+plain `ROOT::RDataFrame` is — in fact more so, since `podio::DataSource` reports the same
+column names *and* the same type names for both backends, while plain `RDataFrame` does
+not (see the `GPStringValues` note above).
+
+What they give you that flat columns do not:
+
+- **Relations are resolved.** `link.getRec().getEnergy()` and `link.getSim().getPDG()`
+  work directly, instead of reaching into `_<Collection>_<relation>.index`, which is a
+  podio implementation detail whose layout has changed before (Associations → Links).
+- **Subset collections are resolved.** For a subset collection, plain `RDataFrame` sees
+  only `<Collection>_objIdx.index`; the podio readers hand back a populated collection.
+  This is exactly the deprecated `InclusiveKinematicsTruth` case that
+  `benchmarks/Inclusive/dis/analysis/dis_electrons.cxx` has to work around.
+- **Schema evolution** is applied by podio. Reading raw columns bypasses podio entirely.
+
+Note that `podio::DataSource` exposes **collections only**: one column per collection,
+typed as e.g. `edm4eic::ReconstructedParticleCollection`. There are no dotted leaf columns
+such as `ReconstructedChargedJets.energy`, and Frame parameters (`GPStringKeys`,
+`GPStringValues`, event weights) are not exposed as columns at all
+([AIDASoft/podio#996](https://github.com/AIDASoft/podio/pull/996) is an open PR to expose
+event weight names). Plain `RDataFrame` exposes both.
 
 ```cpp
 #include <podio/DataSource.h>
 #include <ROOT/RDataFrame.hxx>
+#include <edm4eic/MCRecoParticleAssociationCollection.h>
 
-int analyze(const std::string& rec_file) {
-    // Automatically detects TTree vs RNTuple format
-    auto df = podio::CreateDataFrame(rec_file);
-    
-    // Use standard RDataFrame operations
-    // Collections are accessible with dot notation: "Collection.field"
-    
-    // Example: For complex per-event logic, use Foreach
-    df.Foreach([&histogram1, &histogram2](
-        ROOT::VecOps::RVec<float> jet_energy,
-        ROOT::VecOps::RVec<float> jet_px,
-        ROOT::VecOps::RVec<float> jet_py
-    ) {
-        // Your analysis logic with full control
-        for (size_t i = 0; i < jet_energy.size(); i++) {
-            float energy = jet_energy.at(i);
-            float pt = sqrt(jet_px.at(i)*jet_px.at(i) + jet_py.at(i)*jet_py.at(i));
-            histogram1->Fill(energy);
-            histogram2->Fill(pt);
-        }
-    }, {
-        "ReconstructedChargedJets.energy",
-        "ReconstructedChargedJets.momentum.x",
-        "ReconstructedChargedJets.momentum.y"
-    });
-    
-    return 0;
-}
+auto df = podio::CreateDataFrame(rec_file);  // TTree or RNTuple, detected automatically
+
+df.Foreach(
+    [&](const edm4eic::MCRecoParticleAssociationCollection& links) {
+      for (const auto& link : links) {
+        h->Fill(link.getRec().getEnergy(), link.getSim().getPDG());
+      }
+    },
+    {"ReconstructedChargedParticleAssociations"});  // the collection, not a leaf
 ```
 
-**Advantages:**
-- ✅ Format-agnostic: Works with `.root` (TTree) and `.rnt.root` (RNTuple) transparently
-- ✅ Uses podio's official API for EDM4hep/EDM4eic data
-- ✅ No manual view creation or error handling needed
-- ✅ Cleaner initialization code
-- ✅ Can be parallelized with `ROOT::EnableImplicitMT()` (ensure side effects like manual `TH1::Fill` are made thread-safe, e.g. via `ForeachSlot` + per-slot histograms)
-- ✅ Perfect for complex analysis with nested constituent loops
+#### Limitations of `podio::DataSource` (measured with podio 1.9.0, ROOT 6.40.02)
 
-**Limitations with RNTuple:**
-- ⚠️ `.Define()` with string expressions may fail when reading RNTuple files due to missing type definitions at JIT compile time
-- ⚠️ Use `.Foreach()` or direct lambda expressions instead for reliable RNTuple support
-- ✅ Works reliably with TTree files
+We now use podio 1.10. These measurements have not been repeated there, but 1.10 contains
+neither of the upstream fixes referenced below.
 
-**When to use `.Foreach()` vs pure declarative style:**
-- Use `.Foreach()` for complex per-event logic (constituent loops, jet matching, multi-histogram filling)
-- Use `.Define()` and `.Filter()` for simple transformations and cuts (works well with TTree, may require fallback for RNTuple)
-- See `benchmarks/Jets-HF/jets/analysis/jets.cxx` for a complete real-world example
+- ⚠️ **No multi-threading.** Under `ROOT::EnableImplicitMT()` the event loop hangs:
+  with 4 threads it did not return on either backend (the RNTuple run was killed after
+  240 s, for a file that takes 2 s single-threaded), and with 2 threads, tried on TTree
+  only, it had not returned after 100 s. `podio::DataSource::SetNSlots()` never calls
+  `RDataSource::SetNSlots()`, so from ROOT 6.36 on the base class slot count stays 0 and
+  threads block (or crash) in `RSlotStack::GetSlot()`. Fix in flight:
+  [AIDASoft/podio#1093](https://github.com/AIDASoft/podio/pull/1093).
+- ⚠️ **One event loop only.** A second loop over the same `RDataFrame` silently
+  yields **zero events**, with no error, and a JIT'ed action afterwards segfaults. ROOT's
+  `RDataSource` contract requires consecutive loops to work. `m_rangesAvailable` was
+  filled once in `SetNSlots()` and drained by `GetEntryRanges()`, so the next loop found
+  it empty. Fixed upstream by
+  [AIDASoft/podio#1102](https://github.com/AIDASoft/podio/pull/1102), which moved the
+  assignment into `Initialize()`. Workaround until then: build a fresh DataFrame per
+  loop.
+- ⚠️ **Slow on RNTuple.** Reading `MCParticles.momentum.{x,y,z}` over 5000 events
+  of 100 particles took 1.4–1.5 s via `CreateDataFrame` and 0.8–1.2 s via
+  `makeReader`, against 0.09–0.13 s for plain `RDataFrame` on flat columns. On TTree
+  all three are comparable (0.25–0.5 s).
 
-**Migration from RNTupleReader to podio::CreateDataFrame:**
+The first two are podio bugs, not properties of the API, but neither fix has reached a
+release: podio v01-10 (the latest tag) predates the merge of AIDASoft/podio#1102, and
+AIDASoft/podio#1093 is still open. Re-check this section once eic-shell picks up a podio
+that has them, from a newer release or as a patch. The RNTuple slowdown is separate and has
+no fix in flight.
 
-```cpp
-// Before (RNTupleReader)
-#include <ROOT/RNTupleReader.hxx>
+JIT compilation of string expressions (`Define`, `Filter`, `Histo1D`) *does* work with
+`podio::DataSource` on RNTuple; it was not tested separately on TTree. Earlier revisions of
+this guide and of `benchmarks/Jets-HF/jets/analysis/jets.cxx` claimed it did not work on
+RNTuple. A likely explanation is the second-event-loop bug above, which makes a later JIT'ed
+action segfault, but the original failures were not reproduced.
 
-auto ntuple = RNTupleReader::Open("events", rec_file);
-auto viewEnergy = ntuple->GetView<float>("ReconstructedChargedJets.energy");
-auto viewMomX = ntuple->GetView<float>("ReconstructedChargedJets.momentum.x");
-
-for (auto entryId : *ntuple) {
-    auto energy = viewEnergy(entryId);
-    auto momx = viewMomX(entryId);
-    // ... process
-}
-
-// After (podio::CreateDataFrame)
-#include <podio/DataSource.h>
-#include <ROOT/RDataFrame.hxx>
-
-auto df = podio::CreateDataFrame(rec_file);
-
-df.Foreach([&histograms](
-    ROOT::VecOps::RVec<float> energy,
-    ROOT::VecOps::RVec<float> momx
-) {
-    // Same processing logic
-}, {
-    "ReconstructedChargedJets.energy",
-    "ReconstructedChargedJets.momentum.x"
-});
-```
+If you need the podio object API, prefer a plain `podio::makeReader()` frame loop over
+`CreateDataFrame`: it is the fastest of the podio paths and has none of the DataSource
+bugs above.
 
 ### Direct RDataFrame for RNTuple (Format-Agnostic Alternative)
 
@@ -632,9 +626,10 @@ int analyze(const std::string& rec_file) {
 Migration of dis_electrons.cxx (DIS inclusive kinematics analysis):
 
 ```cpp
-// Before: Used podio::CreateDataFrame (had RNTuple issues)
+// Before: Used podio::CreateDataFrame
 auto d = podio::CreateDataFrame(rec_file);
-d.Define("Q2_esigma", esigma_Q2_col_name)  // Failed with RNTuple
+d.Define("Q2_esigma", esigma_Q2_col_name)  // No such column: DataSource exposes
+                                           // collections, not dotted leaves
 
 // After: Direct ROOT::RDataFrame (works with both formats)
 ROOT::RDataFrame d("events", rec_file);

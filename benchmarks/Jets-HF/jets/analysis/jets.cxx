@@ -55,10 +55,21 @@ int jets(const std::string& config_name)
   const bool PRINT = true;
 
   // Input - Create RDataFrame directly from file
-  // Use ROOT::RDataFrame("events", ...) instead of podio::CreateDataFrame()
-  // because podio::CreateDataFrame doesn't provide full type definitions needed
-  // for JIT compilation with RNTuple format. Direct RDataFrame works with both
-  // TTree (.root) and RNTuple (.rnt.root) formats transparently.
+  //
+  // ROOT::RDataFrame reads the podio "events" dataset from both the TTree
+  // (.root) and RNTuple (.rnt.root) backends under the same column names, so
+  // nothing below depends on which one eicrecon wrote.
+  //
+  // podio::CreateDataFrame() is equally backend-agnostic, and it resolves
+  // relations and subset collections, which flat columns cannot. It is not used
+  // here because, as measured with podio 1.9.0, it hangs under
+  // ROOT::EnableImplicitMT() and a second event loop over the same RDataFrame
+  // silently yields zero events. Both have upstream fixes -- AIDASoft/podio#1102
+  // is merged and AIDASoft/podio#1093 is still open -- but podio 1.10, which we
+  // now use, contains neither, so revisit this once a release (or a patch in our
+  // build) has them. Independently of that, it was ~10x slower than flat columns
+  // on RNTuple. JIT compilation of string expressions is not the obstacle: it
+  // worked through podio::DataSource on an RNTuple file.
   fmt::print(" - Creating RDataFrame from file...\n");
   auto df = ROOT::RDataFrame("events", rec_file);
 
